@@ -1,5 +1,9 @@
 Three.js r128: see THREE-LICENSE.txt.
 
+Background music: Jingle Bells, James Lord Pierpont (1857), public-domain
+composition. Original celesta, strings and sleigh-bell arrangement synthesized
+locally by christmas-music.js. No third-party recording is used.
+
 Classic TREE/SCATTER interaction and uniform sphere sampling adapted from:
 https://github.com/Timo8848/gesture-Christmas_tree-3d_with_photo
 MIT License

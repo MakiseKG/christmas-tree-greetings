@@ -6,13 +6,16 @@
 <style>
 :root{color-scheme:dark;--gold:#e7bd77;--ivory:#fff1d2}*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;background:#050b10;color:var(--ivory);font-family:system-ui,"Microsoft YaHei",sans-serif}#stage{position:fixed;inset:0;touch-action:none;cursor:grab}#stage:active{cursor:grabbing}canvas{display:block;width:100%;height:100%}.greeting{position:fixed;pointer-events:none;left:8vw;top:39%;margin:0;opacity:0;transform:translateY(16px);transition:opacity 1.8s,transform 1.8s}.greeting.visible{opacity:1;transform:none}.greeting h1{font:italic 400 clamp(50px,5.3vw,82px)/.93 Georgia,"Times New Roman",serif;letter-spacing:-.055em;margin:0;text-shadow:0 2px 35px #e7bd7720}.greeting h1 span{display:block}.greeting p{color:#c6ba9d;font-size:12px;letter-spacing:.18em;margin:25px 0 0}.switch{position:fixed;top:max(25px,env(safe-area-inset-top));right:30px;text-decoration:none;color:#b5b5a5;font-size:12px;z-index:3;transition:color .2s}.switch:hover{color:var(--ivory)}.toolbar{position:fixed;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:3}button{min-height:44px;padding:0 19px;border:1px solid #e7bd7738;border-radius:99px;color:var(--ivory);background:#091311c9;font:500 12px system-ui,"Microsoft YaHei",sans-serif;white-space:nowrap;cursor:pointer;backdrop-filter:blur(16px);transition:border-color .2s,background .2s}button:disabled{opacity:.35;cursor:default}button:hover{border-color:var(--gold);background:#283426bb}button:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:4px}#hint{position:fixed;bottom:85px;left:50%;transform:translateX(-50%);color:#85968a;font-size:10px;letter-spacing:.14em;pointer-events:none;transition:opacity .7s}#error{position:fixed;inset:40% 15%;text-align:center;line-height:1.8;color:var(--ivory)}#error:empty{display:none}@media(max-width:850px){.greeting{top:max(38px,6vh);left:0;width:100%;text-align:center}.greeting h1{font-size:clamp(35px,8vw,56px);letter-spacing:-.045em}.greeting h1 span{display:inline}.greeting h1 span+span:before{content:' '}.greeting p{margin-top:12px;font-size:10px;letter-spacing:.12em}.switch{right:18px;top:16px;font-size:10px}.toolbar{bottom:max(18px,env(safe-area-inset-bottom));gap:7px}button{padding:0 11px;font-size:11px}#hint{bottom:76px;font-size:9px}}@media(max-height:500px){.greeting{top:35%;left:5vw;width:auto;text-align:left}.greeting h1{font-size:36px}.greeting h1 span{display:block}.greeting p{font-size:9px;margin-top:12px}.toolbar{bottom:12px}#hint{display:none}}
 @media(prefers-reduced-motion:reduce){.greeting{transition:none}}
+#sound{position:fixed;z-index:3;top:max(16px,env(safe-area-inset-top));left:18px;min-height:44px;padding:0 14px;font-size:11px}
+@media(max-width:850px) and (min-height:501px){.greeting{top:max(76px,9vh)}}
 </style>
 </head>
 <body>
 <a class="switch" href="nero.html">切换到尼禄版 ↗</a>
 <main id="stage" aria-label="冬夜中的立体圣诞树，可拖动旋转，滚轮或双指缩放"></main>
 <div class="greeting" id="greeting"><h1><span>Merry</span><span>Christmas</span></h1><p>愿每一个冬夜，都有光。</p></div>
-<p id="hint">拖动环视 · 滚轮 / 双指缩放</p>
+<button id="sound" type="button" aria-pressed="false">播放圣诞乐</button>
+<p id="hint">点击开启圣诞乐 · 拖动环视 · 双指缩放</p>
 <nav class="toolbar" aria-label="场景控制"><button id="replay">再次点亮</button><button id="scatter" aria-pressed="false" disabled>散作星海</button><button id="pause" aria-pressed="false">暂停动画</button><button id="reset">重置视角</button></nav>
 <div id="error" role="alert"></div>
 <script>
@@ -296,10 +299,116 @@ window.createClassicMagic = function (tree) {
 };
 
 </script><script>
+/* Jingle Bells (James Lord Pierpont, 1857, public domain).
+ * Original celesta / strings arrangement and synthesis for these greeting cards.
+ * Render a whole musical phrase and wrap the instrument tails into its beginning;
+ * AudioBufferSourceNode loops on exact samples, without media-file encoder gaps. */
+window.createChristmasMusic = function () {
+  let context, buffer, source, gain, playing = false, muted = false, startedAt = 0, transportAt = 0, offset = 0;
+  const tempo = 108, beat = 60 / tempo, bars = 16, duration = bars * 4 * beat;
+  function prepare() {
+    if (context) return;
+    context = new (window.AudioContext || window.webkitAudioContext)();
+    const rate = 24000, length = Math.round(duration * rate);
+    buffer = context.createBuffer(2, length, rate);
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+    function note(midi, start, beats, level, kind, pan = 0) {
+      const f = 440 * Math.pow(2, (midi - 69) / 12), hold = beats * beat;
+      const tail = kind === 'pad' ? .7 : 2.4, samples = Math.ceil((hold + tail) * rate);
+      const base = Math.round(start * beat * rate);
+      for (let i = 0; i < samples; i++) {
+        const t = i / rate, phase = 2 * Math.PI * f * t;
+        let v;
+        if (kind === 'pad') {
+          const envelope = Math.min(1, t / .2) * Math.min(1, Math.max(0, (hold + tail - t) / tail));
+          v = (Math.sin(phase + .018 * Math.sin(t * 30)) + Math.sin(phase * 1.002) * .35 + Math.sin(phase * 2) * .12) * envelope;
+        } else {
+          const attack = Math.min(1, t / .004);
+          v = attack * (Math.sin(phase) * Math.exp(-t * 2.2) + .35 * Math.sin(phase * 2) * Math.exp(-t * 3.8) + .16 * Math.sin(phase * 3.01) * Math.exp(-t * 6));
+          v *= Math.min(1, (hold + tail - t) / .1);
+        }
+        v *= level;
+        const j = (base + i) % length;
+        left[j] += v * Math.sqrt((1 - pan) / 2); right[j] += v * Math.sqrt((1 + pan) / 2);
+        // Quiet reflected taps give a room tail which is continuous at the loop seam.
+        left[(j + 4320) % length] += v * .13;
+        right[(j + 6240) % length] += v * .12;
+      }
+    }
+    const E = 76, G = 79, C = 72, D = 74, F = 77;
+    const melody = [
+      [[E,1],[E,1],[E,2]], [[E,1],[E,1],[E,2]],
+      [[E,1],[G,1],[C,1.5],[D,.5]], [[E,4]],
+      [[F,1],[F,1],[F,1.5],[F,.5]], [[F,1],[E,1],[E,1],[E,.5],[E,.5]],
+      [[E,1],[D,1],[D,1],[E,1]], [[D,2],[G,2]],
+      [[E,1],[E,1],[E,2]], [[E,1],[E,1],[E,2]],
+      [[E,1],[G,1],[C,1.5],[D,.5]], [[E,4]],
+      [[F,1],[F,1],[F,1.5],[F,.5]], [[F,1],[E,1],[E,1],[E,.5],[E,.5]],
+      [[G,1],[G,1],[F,1],[D,1]], [[C,4]]
+    ];
+    melody.forEach((bar, i) => { let t = i * 4; for (const [m, d] of bar) { note(m, t, d, .13, 'bell', -.12); t += d; } });
+    const chords = [[48,52,55],[48,52,55],[48,52,55],[48,52,55],[53,57,60],[48,52,55],[55,59,62],[55,59,62],
+      [48,52,55],[48,52,55],[48,52,55],[48,52,55],[53,57,60],[48,52,55],[55,59,62],[48,52,55]];
+    chords.forEach((chord, bar) => {
+      chord.forEach((m, i) => note(m + 12, bar * 4, 3.8, .009, 'pad', (i - 1) * .5));
+      note(chord[0] - 12, bar * 4, 1.5, .055, 'bell', .1);
+      note(chord[0] - 5, bar * 4 + 2, 1.5, .035, 'bell', .1);
+      for (let j = 0; j < 8; j++) note(chord[j % 3] + 24, bar * 4 + j * .5, .35, .018, 'bell', .45);
+    });
+    // Gentle sleigh jingles on the offbeats, deterministic noise.
+    let seed = 1225;
+    for (let b = .5; b < bars * 4; b += 1) {
+      for (let i = 0; i < rate * .15; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const t = i / rate, v = ((seed / 4294967296) * 2 - 1) * Math.exp(-t * 38) * .013;
+        const j = (Math.round(b * beat * rate) + i) % length; left[j] += v; right[j] += v * .8;
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+    const scale = .65 / Math.max(.65, peak);
+    for (let i = 0; i < length; i++) { left[i] *= scale; right[i] *= scale; }
+    gain = context.createGain(); gain.gain.value = muted ? 0 : .6; gain.connect(context.destination);
+  }
+  function pause() {
+    if (playing) offset = Math.max(0, context.currentTime - startedAt) % buffer.duration;
+    if (source) { source.stop(); source.disconnect(); source = null; }
+    playing = false;
+  }
+  function play(position, delay = 0, fade = .05) {
+    prepare(); context.resume(); pause();
+    if (position === undefined) position = offset;
+    offset = ((position % buffer.duration) + buffer.duration) % buffer.duration;
+    source = context.createBufferSource(); source.buffer = buffer; source.loop = true;
+    const envelope = context.createGain(); envelope.gain.setValueAtTime(0, context.currentTime);
+    envelope.gain.setValueAtTime(0, context.currentTime + delay);
+    envelope.gain.linearRampToValueAtTime(1, context.currentTime + delay + fade);
+    source.connect(envelope); envelope.connect(gain);
+    source.onended = () => envelope.disconnect();
+    transportAt = context.currentTime; startedAt = transportAt + delay - offset; source.start(transportAt + delay, offset); playing = true;
+  }
+  return { play, pause, restart() { offset = 0; play(0); },
+    setMuted(value) { muted = value; if (gain) gain.gain.setTargetAtTime(muted ? 0 : .6, context.currentTime, .025); },
+    getState() { return { playing, muted, transportTime: playing ? Math.max(0, context.currentTime - transportAt) : 0, startsIn: playing ? Math.max(0, startedAt + offset - context.currentTime) : 0, time: playing ? Math.max(0, context.currentTime - startedAt) % buffer.duration : offset, duration, context: context ? context.state : 'uninitialized' }; },
+    // Deterministic sample metrics used to verify the actual loop boundary.
+    inspectLoop() { prepare(); const a = buffer.getChannelData(0), n = a.length; let seam = Math.abs(a[0] - a[n - 1]), maxStep = 0, minRms = Infinity;
+      for (let i = 1; i < n; i++) maxStep = Math.max(maxStep, Math.abs(a[i] - a[i - 1]));
+      for (let start = 0; start < n; start += 2400) { let sum = 0; for (let j = 0; j < 2400; j++) sum += a[(start + j) % n] ** 2; minRms = Math.min(minRms, Math.sqrt(sum / 2400)); }
+      return { seam, maxStep, minRms, samples: n }; }
+  };
+};
+
+</script><script>
 (() => {
   'use strict';
   const T = THREE, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const stage = document.getElementById('stage'), pause = document.getElementById('pause'), greeting = document.getElementById('greeting');
+  const music = window.createChristmasMusic(), sound = document.getElementById('sound');
+  let musicWanted = false, muted = false;
+  function startMusic() {
+    if (musicWanted) return;
+    musicWanted = true; music.play(); sound.textContent = '音乐：开'; sound.setAttribute('aria-pressed', 'true');
+  }
   let time = reduced ? 11 : 0, last = 0, paused = reduced, theta = 0, phi = 1.43, zoom = 1;
   const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
   let scatter = 0, scatterFrom = 0, scatterTarget = 0, scatterAt = 0, reunionAt = -100;
@@ -389,10 +498,10 @@ window.createClassicMagic = function (tree) {
       floor.visible = false; renderer.setRenderTarget(reflection); renderer.render(scene, mirrorCamera); floor.visible = true;
       fx.render(scene, camera, time);
     }
-    function setPaused(value) { paused = value; last = performance.now(); pause.textContent = paused ? '继续动画' : '暂停动画'; pause.setAttribute('aria-pressed', String(paused)); }
+    function setPaused(value) { paused = value; last = performance.now(); pause.textContent = paused ? '继续动画' : '暂停动画'; pause.setAttribute('aria-pressed', String(paused)); if (paused) music.pause(); else if (musicWanted && !document.hidden) music.play(); }
     function tick(now) { const delta = last ? Math.max(0, (now - last) / 1000) : 0; last = now; if (!paused && !document.hidden) { time += delta; draw(); } requestAnimationFrame(tick); }
     const pointers = new Map(); let pinch = 0;
-    stage.addEventListener('pointerdown', e => { pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); stage.setPointerCapture(e.pointerId); });
+    stage.addEventListener('pointerdown', e => { startMusic(); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); stage.setPointerCapture(e.pointerId); });
     stage.addEventListener('pointermove', e => {
       if (!pointers.has(e.pointerId)) return; const prev = pointers.get(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) { theta -= (e.clientX - prev.x) * .006; phi = Math.max(.85, Math.min(1.65, phi + (e.clientY - prev.y) * .004)); }
@@ -401,7 +510,12 @@ window.createClassicMagic = function (tree) {
     });
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(name, e => { pointers.delete(e.pointerId); pinch = 0; });
     stage.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.max(.78, Math.min(1.6, zoom * Math.exp(e.deltaY * .001))); draw(); }, { passive: false });
-    document.getElementById('replay').addEventListener('click', () => { scatter = scatterFrom = scatterTarget = 0; scatterAt = 0; reunionAt = -100; time = 0; theta = 0; phi = 1.43; zoom = 1; setPaused(false); draw(); });
+    document.getElementById('replay').addEventListener('click', () => { scatter = scatterFrom = scatterTarget = 0; scatterAt = 0; reunionAt = -100; time = 0; theta = 0; phi = 1.43; zoom = 1; setPaused(false); startMusic(); music.restart(); draw(); });
+    sound.addEventListener('click', () => {
+      if (!musicWanted) { startMusic(); return; }
+      muted = !muted; music.setMuted(muted); sound.textContent = muted ? '音乐：关' : '音乐：开'; sound.setAttribute('aria-pressed', String(!muted));
+      if (!muted && !music.getState().playing && !document.hidden) music.play();
+    });
     scatterButton.addEventListener('click', () => {
       if (time < 9) return;
       scatterFrom = scatter; scatterTarget = scatterTarget ? 0 : 1; scatterAt = time;
@@ -411,8 +525,9 @@ window.createClassicMagic = function (tree) {
     });
     pause.addEventListener('click', () => setPaused(!paused));
     document.getElementById('reset').addEventListener('click', () => { theta = 0; phi = 1.43; zoom = 1; draw(); });
-    document.addEventListener('visibilitychange', () => { last = performance.now(); }); window.addEventListener('resize', () => { resize(); draw(); });
-    window.__classicDebug = { seek(t) { time = Math.max(0, Number(t) || 0); draw(); }, setPaused, getState() { return { ready: true, time, paused, progress: ease((time - 3) / 4.5), scatter, scatterTarget, phase: time < 1.6 ? 'stardust' : time < 7.5 ? 'gathering' : time < 10.7 ? 'starburst' : scatterTarget ? 'galaxy' : 'tree', needles: tree.needleCount, lamps: tree.lampCount, camera: { theta, phi, zoom }, reducedMotion: reduced }; } };
+    let resumeMusic = false;
+    document.addEventListener('visibilitychange', () => { last = performance.now(); if (document.hidden) { resumeMusic = music.getState().playing; music.pause(); } else if (resumeMusic) { music.play(); resumeMusic = false; } }); window.addEventListener('resize', () => { resize(); draw(); });
+    window.__classicDebug = { seek(t) { time = Math.max(0, Number(t) || 0); draw(); }, setPaused, inspectMusic: music.inspectLoop, getState() { return { ready: true, time, paused, music: music.getState(), progress: ease((time - 3) / 4.5), scatter, scatterTarget, phase: time < 1.6 ? 'stardust' : time < 7.5 ? 'gathering' : time < 10.7 ? 'starburst' : scatterTarget ? 'galaxy' : 'tree', needles: tree.needleCount, lamps: tree.lampCount, camera: { theta, phi, zoom }, reducedMotion: reduced }; } };
     setPaused(paused); resize(); draw(); requestAnimationFrame(tick);
   } catch (e) { document.getElementById('error').textContent = '场景无法启动，请用支持 WebGL 的浏览器打开。'; console.error(e); }
 })();
@@ -420,6 +535,10 @@ window.createClassicMagic = function (tree) {
 </script>
 <!--
 Three.js r128: see THREE-LICENSE.txt.
+
+Background music: Jingle Bells, James Lord Pierpont (1857), public-domain
+composition. Original celesta, strings and sleigh-bell arrangement synthesized
+locally by christmas-music.js. No third-party recording is used.
 
 Classic TREE/SCATTER interaction and uniform sphere sampling adapted from:
 https://github.com/Timo8848/gesture-Christmas_tree-3d_with_photo
